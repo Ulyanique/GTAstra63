@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { allowedPreviewHosts } from '../vite.config.js'
+import config, { allowedPreviewHosts } from '../vite.config.js'
+
+test('Vite isolates Three.js in its own cacheable production chunk', () => {
+  const groups = config.build.rolldownOptions.output.codeSplitting.groups
+  assert.equal(groups.length, 1)
+  assert.equal(groups[0].name, 'three')
+  assert.equal(groups[0].test.test('/project/node_modules/three/src/Three.Core.js'), true)
+  assert.equal(groups[0].test.test('/project/src/game.js'), false)
+})
 
 test('Vite allows the current sandbox preview host without enabling arbitrary hosts', () => {
   assert.deepEqual(allowedPreviewHosts({ E2B_SANDBOX_ID: 'sample-sandbox' }), [

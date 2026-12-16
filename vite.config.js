@@ -26,7 +26,20 @@ export function allowedPreviewHosts(env = process.env) {
 export default defineConfig({
   base: './',
   plugins: [offlineBuild()],
-  build: { modulePreload: { polyfill: false } },
+  build: {
+    modulePreload: { polyfill: false },
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{
+            name: 'three',
+            test: /node_modules[\\/]three[\\/]/,
+            priority: 10,
+          }],
+        },
+      },
+    },
+  },
   server: {
     port,
     // Trust only this task's preview host and keep Vite's defaults everywhere else.

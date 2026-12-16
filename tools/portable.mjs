@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { posix } from 'node:path'
 
 export function readPackAsset(name){
   return readFileSync('dist/'+name,name.endsWith('.mp3')?null:'utf8')
@@ -22,11 +23,21 @@ export function portablePage(read) {
   if (!page.includes(`name="astra-build" content="${version}"`)) throw Error('Build ID mismatch')
   page = page.replace(/(<audio\b[^>]*\bsrc=")\.\/(assets\/[\w-]+\.mp3)"/g, (_, prefix, name) =>
     prefix + 'data:audio/mpeg;base64,' + Buffer.from(take(name)).toString('base64') + '"')
-  page = page.replace(/<script type="module" crossorigin src="\.\/([^"]+)"><\/script>/, (_, name) => {
-    const js = take(name)
+  function inlineModule(name, ancestry = new Set()) {
+    if (ancestry.has(name)) throw Error('Circular module chunk: ' + name)
+    const next = new Set(ancestry).add(name)
+    const js = take(name).replace(/\bfrom(["'])\.\/([^"']+\.js)\1/g, (_, quote, dependency) => {
+      const target = posix.normalize(posix.join(posix.dirname(name), dependency))
+      const embedded = inlineModule(target, next)
+      return 'from' + quote + 'data:text/javascript;base64,' + Buffer.from(embedded).toString('base64') + quote
+    })
     if (/<\/script/i.test(js)) throw Error('Cannot inline script')
-    return '<script type="module">' + js + '\n</script>'
-  }).replace(/<link rel="stylesheet" crossorigin href="\.\/([^"]+)">/, (_, name) => {
+    return js
+  }
+  page = page.replace(/<script type="module" crossorigin src="\.\/([^"]+)"><\/script>/, (_, name) =>
+    '<script type="module">' + inlineModule(name) + '\n</script>'
+  ).replace(/<link rel="modulepreload" crossorigin href="\.\/[^\"]+">/g, '')
+   .replace(/<link rel="stylesheet" crossorigin href="\.\/([^"]+)">/, (_, name) => {
     const css = take(name)
     if (/<\/style/i.test(css)) throw Error('Cannot inline stylesheet')
     return '<style>' + css + '</style>'
@@ -34,7 +45,7 @@ export function portablePage(read) {
   if (unused.size) throw Error('Unpacked assets: ' + [...unused].join(', '))
   if (!page.includes('<script type="module">') || !page.includes('<style>')) throw Error('Missing game bundle')
   return page.replace('<head>', `<head><meta name="astra-portable" content="1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'">`)
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'">`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

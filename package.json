@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build",
+    "build": "vite build && node tools/check-bundle.mjs",
+    "check-bundle": "node tools/check-bundle.mjs",
     "portable": "npm run build && node tools/portable.mjs",
     "release": "npm run portable && node tools/release.mjs",
     "check-release": "node tools/release.mjs --check",
