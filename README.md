@@ -2,7 +2,7 @@
 
 An original desktop WebGL 2 game set in a condensed, fictionalized San Francisco. The game generates its geometry, textures, animation and sound effects locally. The game includes three instrumental radio tracks and an original film score. There are no missions. The bridge and distant skyline are scenery.
 
-Use Node 22.12 or newer. Run `npm ci`, then `npm run dev` for live editing. For the production version run `npm run build`, then `npm run serve` and open [the local game](http://127.0.0.1:4173/). Use `npm test` for the simulation, graphics, recording, packaging and asset checks.
+Use Node 22.12 or newer. Run `npm ci`, then `npm run dev` for live editing. For the production version run `npm run build`, then `npm run serve` and open [the local game](http://127.0.0.1:4173/). Use `npm test` for the simulation, graphics, recording, packaging and asset checks. To run the production browser smoke test locally, install Chromium with `npx playwright install chromium`, then run `npm run test:browser`; CI runs it with software WebGL 2 on every pull request.
 
 The production server delivers static files. All simulation, drawing, audio, saves and replay data stay on the computer running the browser. Once the pause menu says **Ready for offline play**, the district can reopen from the same browser profile without a network connection. See [offline storage and deployment](docs/offline.md).
 
