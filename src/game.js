@@ -13,11 +13,10 @@ import {fieldScope,standAt,viewerPanel} from './lookout.js'
 import {lens,presentAir} from './lens.js'
 import {streetReflections} from './reflections.js'
 import {createTour} from './tour.js'
-import {atmosphere} from './sky'
 import {cornerSpawn} from './corner-drive.js'
 import {replay,stress,corner,replayView} from './replay'
 import * as T from 'three'
-import {world,height,ground,wall,clamp,parks,windingCenter} from './world'
+import {height,ground,wall,clamp,parks,windingCenter} from './world'
 import {person} from './person'
 import {car,cullCars} from './car'
 import {sound,mix,onAudioChange,audioSuspended} from './audio'
@@ -28,7 +27,7 @@ import {registerOffline,refreshOffline,applyUpdate,BUILD_ID} from './offline.js'
 import {snapshot,afterHoursSave,manualTrips,stageRestart,resumeRestart} from './saves.js'
 import {createCity} from './city.js'
 import {cityPanel} from './city-hud.js'
-import {mouseCapture} from './mouse-capture.js'
+import {installGameInput} from './game-input.js'
 import {pausePad} from './pause-pad.js'
 import {activityKeys,activityGuide,liftAdvice,serviceAdvice} from './activities.js'
 import {createController,setupSettings} from './settings.js'
@@ -44,10 +43,7 @@ import {pose,beginTransfer,stepTransfer,passage,createDoorCheck,sitInCar} from '
 import {occupiedEntry,stepOccupiedEntry} from './driver-exit.js'
 import {hud} from './hud'
 import {cityMap} from './atlas.js'
-import {setupGraphics} from './graphics.js'
 import {clipPanel} from './clip-panel.js'
-import {createGpuProfile} from './gpu-profile.js'
-import {createStartup,tenTrips} from './startup.js'
 import {installCrowdRenderer} from './crowd-renderer.js'
 import {createTraction,stoppedForExit} from './vehicle-motion.js'
 import {tireTracks} from './tire-tracks.js'
@@ -59,11 +55,8 @@ import {applyPanelDamage} from './panel-damage.js'
 import {impactEffects} from './impact-effects.js'
 import {installRoadDrivers,roadDriverId} from './road-drivers.js'
 import {districtLight} from './district-light.js'
-import {setupDaylight} from './daylight.js'
 import {clockRate} from './city-time.js'
-import {skyPanel} from './sky-panel.js'
 import {headlights} from './headlights.js'
-import {setupWeather} from './weather.js'
 import {wetReflections} from './wet-reflection.js'
 import {drizzle} from './drizzle.js'
 import {createOnFoot,walkRadius,walkCarGap} from './on-foot.js'
@@ -84,6 +77,7 @@ import {hillDetails} from './hill-details.js'
 import {paloma,auditoriumLayer} from './paloma.js'
 import {screening,screeningPanel} from './screening.js'
 import {atPaloma,canWatch,houseX,houseY,houseZ} from './paloma-layout.js'
+import {createGameEnvironment} from './game-bootstrap.js'
 
 const $=s=>document.querySelector(s),V=T.Vector3
 const pack=$('#pack')
@@ -109,34 +103,13 @@ function prepare(phase){
  })
 }
 await prepare('Building streets')
-const canvas=document.createElement('canvas')
-const context=canvas.getContext('webgl2',{antialias:true})
-if(!context){
- $('#loading').classList.remove('splash')
- $('#loading').textContent='Enable WebGL 2 and hardware acceleration to play Grand Theft Astra 6.3.'
- $('#loading').style.font='600 18px Arial'
- throw new Error('WebGL 2 unavailable')
-}
-const renderer=new T.WebGLRenderer({canvas,context})
-document.body.append(renderer.domElement)
-renderer.shadowMap.enabled=true
-renderer.shadowMap.type=T.PCFShadowMap
-const scene=new T.Scene(), camera=new T.PerspectiveCamera(60,1,.06,2000)
 const params=new URLSearchParams(location.search)
-const profile=recording&&(params.has('profile')||tenTrips(params))?createGpuProfile(renderer,scene,camera):null
-const startup=recording?createStartup(params,{renderer,profile,live:!drive}):null
-const graphicsButton=setupGraphics(scene,camera,renderer,params,replay||drive)
-if(replay||drive)document.body.classList.add('clean')
-
 const touring=params.has('tour')
-const scripted=!!replay||drive||touring
-const daylight=setupDaylight(params,scripted||recording)
-const weather=setupWeather(scene,params,scripted||recording)
-const skyControls=skyPanel(daylight,weather,params,scripted||recording)
+const environment=createGameEnvironment({params,recording,drive,replay,touring,prepare})
+const {canvas,context,renderer,scene,camera,profile,startup,graphicsButton,
+ scripted,daylight,weather,skyControls,light,freeRoam}=environment
+if(replay||drive)document.body.classList.add('clean')
 syncCharacterWeather(weather)
-const light=atmosphere(scene,canvas)
-const freeRoam=!scripted&&!recording
-world(scene,freeRoam)
 if(freeRoam)landmarks.push(motorworksWaypoint)
 await prepare('Fitting storefronts')
 const showChinatown=chinatown(scene)
@@ -278,7 +251,8 @@ if(spawn==='cable'){
  tram.dwell=8.5
 }
 let paused=false,lost=false,pad=null
-let measurement
+let measurement,gameInput,mouse
+function clearInput(){gameInput?.clearInput()}
 const pause=value=>{
  measurement?.interrupt()
  if(value)clips?.stop()
@@ -695,13 +669,6 @@ function shoot(){
  flash.position.copy(end);beam.geometry.setFromPoints([start,end]);beam.geometry.computeBoundingSphere()
  pitch=clamp(pitch-.025,-.65,.85)
 }
-function keyCode(e){
- if(e.code)return e.code
- if(e.key===']')return 'BracketRight'
- if(e.key===' ')return 'Space'
- if(e.key==='Shift')return 'ShiftLeft'
- return /^[a-z]$/i.test(e.key)?'Key'+e.key.toUpperCase():e.key
-}
 function leap(){
  if(tram.grip)return tram.grip.ring(time)
  if(!ride&&!transfer&&!tram.riding)walker.jump()
@@ -745,143 +712,6 @@ for(const button of [$('#nearView'),$('#farView')])button.onclick=()=>{
  if(button.getAttribute('aria-pressed')!=='true')changeCamera()
  showPerspective()
 }
-onkeydown=e=>{
- if(scripted||window.astraReport||e.metaKey||e.ctrlKey||e.altKey)return
- if(desk?.active){e.preventDefault();if(!e.repeat)desk.key(keyCode(e));return}
- if(photos?.active)return photos.key(e,menu.command(keyCode(e))==='KeyP')
- if(e.repeat){
-  if(paused&&['Enter','Space'].includes(keyCode(e)))e.preventDefault()
-  return
- }
- if(menu.assigning){e.preventDefault();menu.bind(keyCode(e));return}
- const command=menu.command(keyCode(e))
- const mapKey=command==='KeyM'
- if(atlas.current()){
-  if(e.key==='Escape'||mapKey){e.preventDefault();atlas.toggle()}
-  else if(command==='KeyI'&&local){e.preventDefault();atlas.hours()}
-  else if(atlas.key(keyCode(e)))e.preventDefault()
-  return
- }
- if(e.key==='Escape'){
-  e.preventDefault()
-  if(mouse?.release())return
-  if(cinema.active&&!paused)leaveCinema()
-  else if(scope.active&&!paused)leaveStand()
-  else if(!menu.locked)menu.toggle()
-  return
- }
- if(paused||lost||e.target.closest?.('button')&&keyCode(e)==='Space')return
- if(cinema.active&&!['KeyE','KeyC','KeyB','KeyG','KeyH'].includes(command)){
-  if(command?.startsWith('Arrow')||command==='Space')e.preventDefault()
-  return
- }
- if(mapKey){e.preventDefault();atlas.toggle();return}
- if(!command)return
- if(desk&&command==='KeyU'){e.preventDefault();return serviceCar()}
- if(command==='KeyN')return daylight.cycle?.()
- if(command==='KeyV')return weather.cycle?.()
- if(command==='KeyP'){e.preventDefault();return openPhoto()}
- if(command==='KeyB'){e.preventDefault();local?.dismissArrival();return clips?.toggle()}
- if(command==='KeyL'||command==='KeyK')return radio?.tune(command==='KeyK')
- if(command==='KeyI'&&local&&!scope.active)return atlas.hours()
- if(command.startsWith('Arrow')||command==='Space')e.preventDefault()
- session?.input(command,true)
- if(command==='KeyG')return graphicsButton.click()
- if(command==='KeyH')document.body.classList.toggle('clean')
- sound('unlock');keys.add(command)
- if(command==='KeyJ')return offerLift()
- if(command==='KeyE')return interact()
- if(scope.active){
-  if(command==='Space')viewer.request()
-  if(command==='KeyC')scope.cycle()
-  return
- }
- if(command==='KeyC')changeCamera()
- if(command==='KeyT')cableAction()
- if(command==='Space')leap()
- if(pulse&&keyCode(e)===pulseKey(menu))return selectPulse()
- if(pulse?.state.active){
-  if(command==='KeyR')return pulse.stop()
-  if(command==='KeyF')return pulse.press()
- }
- if(command==='KeyR')refill()
- if(command==='KeyF')shoot()
-}
-onkeyup=e=>{
- if(scripted||paused)return
- const code=menu.command(keyCode(e))
- session?.input(code,false)
- keys.delete(code)
-}
-let looking=false
-let padReady=false
-const mouse=freeRoam?mouseCapture(canvas,
- ()=>!paused&&!lost&&!scope.active&&!cinema.active&&!window.astraReport&&
-   !document.hidden&&!$('#loading'),
- ()=>{
-  looking=false
-  keys.delete('Aim')
-  keys.delete('Fire')
-  keys.delete('PulseDrag')
-  pulse?.interrupt()
- },()=>sound('unlock')):null
-function clearInput(){
- mouse?.release()
- pulse?.interrupt()
- fares?.interrupt()
- padReady=false
- looking=false
- if(!drive)keys.clear()
- session?.input('blur')
- updateAudio(false)
-}
-onblur=()=>{desk?.close();clearInput()}
-let returning=false
-document.addEventListener('visibilitychange',()=>{
- if(document.hidden){desk?.close();clearInput()}
- returning=!document.hidden&&!scripted&&!paused&&settings.volume>0
- last=performance.now()
-})
-oncontextmenu=e=>{if(e.target===canvas)e.preventDefault()}
-onmousedown=e=>{
- if(cinema.active||e.target!==canvas||window.astraReport||scripted||paused||lost||e.button===1)return
- sound('unlock')
- if(e.button===2&&onFootView()){looking=true;return}
- if(e.button===0&&pulse?.state.active){
-  keys.add('PulseDrag')
-  return pulse.press()
- }
- const code=e.button===0?'Fire':'Aim'
- session?.input(code,true)
- keys.add(code)
- if(!scope.active&&code==='Fire')shoot()
-}
-onmouseup=e=>{
- if(e.button===0&&keys.delete('PulseDrag'))return
- if(e.button===2)looking=false
- if(scripted||paused)return
- const code=e.button===0?'Fire':'Aim'
- session?.input(code,false)
- keys.delete(code)
-}
-canvas.addEventListener('wheel',e=>{
- if(e.ctrlKey||lost||paused||window.astraReport||scripted)return
- if(onFootView()||(ride&&inside&&!transfer)){
-  // Normalize trackpad input to the same units as mouse motion. A
-  // browser zoom gesture should still reach the surrounding page.
-  e.preventDefault()
-  const scale=e.deltaMode===0?1:14
-  const limit=1/settings.sensitivity
-  look(clamp(.75*e.deltaX*scale,-105*limit,105*limit),
-   clamp(e.deltaY*scale,-107*limit,107*limit))
-  return
- }
- if(!scope.active)return
- e.preventDefault()
- const amount=-clamp(e.deltaY*(e.deltaMode===0?.0018:.048),-.45,.45)
- scope.turn(amount)
- session?.zoom(amount)
-},{passive:false})
 function look(dx,dy){
  session?.look(dx,dy)
  if(scope.active)return scope.pan(dx*.003*settings.sensitivity,dy*.003*settings.sensitivity)
@@ -889,11 +719,24 @@ function look(dx,dy){
  yaw+=dx*.004*settings.sensitivity
  pitch=lookPitch(pitch+dy*.003*settings.sensitivity,onFootView())
 }
-onmousemove=e=>{
- if(!cinema.active&&!scripted&&!paused&&!lost&&(looking||keys.has('PulseDrag')||keys.has('Aim')||keys.has('Fire')||mouse?.locked)){
-  look(e.movementX,e.movementY)
- }
-}
+gameInput=installGameInput({
+ canvas,freeRoam,scripted,keys,menu,session,settings,desk,photos,atlas,cinema,scope,viewer,
+ local,fares,pulse,canRightLook:onFootView,
+ canWheelLook:()=>onFootView()||(ride&&inside&&!transfer),
+ isPaused:()=>paused,isLost:()=>lost,isLoading:()=>!!$('#loading'),
+ updateAudio,sound,look,pulseKey,
+ actions:{drive,leap,cableAction,changeCamera,offerLift,serviceCar,openPhoto,selectPulse,refill,shoot,
+  toggleGraphics:()=>graphicsButton.click(),leaveCinema,leaveStand,
+  cycleDaylight:()=>daylight.cycle?.(),cycleWeather:()=>weather.cycle?.(),
+  interact,clips,radio,viewerRequest:()=>viewer.request(),inDriverView:()=>!!(ride&&inside&&!transfer)}
+})
+mouse=gameInput.mouse
+let returning=false
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){desk?.close();clearInput()}
+ returning=!document.hidden&&!scripted&&!paused&&settings.volume>0
+ last=performance.now()
+})
 let finish,reviewLens
 // Three installs fresh disposal listeners when a restored context first uses
 // a target. Release the old pass and each reflection/shadow allocation on
@@ -951,13 +794,13 @@ function update(dt){
  }
  if(pad?.camera)changeCamera()
  if(pad?.right&&pulseAvailable()){
-  if(padReady)selectPulse()
+  if(gameInput.padReady)selectPulse()
  }else{
   if(pad?.up||pad?.right)radio?.tune(pad.right)
-  if(padReady&&pad?.pulse&&pulse?.state.active)pulse.press()
+  if(gameInput.padReady&&pad?.pulse&&pulse?.state.active)pulse.press()
  }
- if(padReady&&pad?.down)offerLift()
- padReady=!!pad
+ if(gameInput.padReady&&pad?.down)offerLift()
+ gameInput.setPadReady(!!pad)
  if(pad?.cable)cableAction()
  if(pad?.jump)leap()
  if(pad?.rx||pad?.ry){
@@ -1166,7 +1009,7 @@ function playFrame(now){
    pad=pauseControls.read(pad)
    if(wasPaused||paused){accumulator=0;break}
    if(pad?.local&&local&&!paused&&!pad.pause&&!pad.map&&!cinema.active&&!scope.active)atlas.hours(true)
-   else if(padReady&&pad?.left&&!paused&&!pad.pause&&!pad.map)serviceCar()
+   else if(gameInput.padReady&&pad?.left&&!paused&&!pad.pause&&!pad.map)serviceCar()
    if(pad?.map&&!paused&&!cinema.active)atlas.toggle(true)
    if(paused){accumulator=0;break}
    update(tick)

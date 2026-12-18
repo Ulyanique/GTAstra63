@@ -19,6 +19,8 @@ test('portable release embeds the actual game and rejects mixed builds', async t
   const page = portablePage(name => files[name])
   assert.match(page, /name="astra-portable"/)
   assert.match(page, /connect-src 'none'/)
+  assert.match(page, /script-src 'unsafe-inline' data:/)
+  assert.match(page, /data:text\/javascript;base64,/)
   assert.match(page, /three\.js authors/)
   assert.match(page, /<script type="module">/)
   const linked = page.match(/<(?:script|link)\b[^>]*\b(?:src|href)=[^>]*>/gi)
